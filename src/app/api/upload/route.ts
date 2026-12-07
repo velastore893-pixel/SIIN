@@ -1,74 +1,68 @@
-import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { uploadedFiles } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { writeFile, mkdir } from "fs/promises";
+import path from "path";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxBodySize = "50mb";
 
-export async function POST(request: NextRequest) {
+const ALLOWED_EXTENSIONS = new Set([
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".gif",
+  ".svg",
+  ".mp4",
+  ".webm",
+  ".mov",
+]);
+
+export async function POST(request: Request) {
   try {
     const formData = await request.formData();
-    const file = formData.get("file") as File;
+    const file = formData.get("file");
 
-    if (!file) {
-      return NextResponse.json({ success: false, error: "No file provided" }, { status: 400 });
+    if (!file || !(file instanceof File)) {
+      return NextResponse.json(
+        { error: "No file uploaded" },
+        { status: 400 }
+      );
     }
 
-    // Convert to base64
+    const rawName = file.name || "upload";
+    const ext = path.extname(rawName).toLowerCase();
+
+    if (ext && !ALLOWED_EXTENSIONS.has(ext)) {
+      return NextResponse.json(
+        { error: "File type not allowed" },
+        { status: 400 }
+      );
+    }
+
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
-    const base64 = buffer.toString("base64");
-    const dataUrl = `data:${file.type};base64,${base64}`;
 
-    const ext = file.name.split(".").pop() || "jpg";
-    const filename = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
-    const url = `/api/uploads/${filename}`;
+    const baseName = path
+      .basename(rawName, ext)
+      .replace(/[^a-zA-Z0-9_-]/g, "_")
+      .slice(0, 60);
 
-    // Save to database
-    await db.insert(uploadedFiles).values({
+    const safeExt = ext || ".bin";
+    const filename = `${Date.now()}-${baseName || "file"}${safeExt}`;
+    const uploadDir = path.join(process.cwd(), "public", "uploads");
+
+    await mkdir(uploadDir, { recursive: true });
+    await writeFile(path.join(uploadDir, filename), buffer);
+
+    return NextResponse.json({
+      url: `/uploads/${filename}`,
       filename,
-      originalName: file.name,
-      mimeType: file.type,
-      data: dataUrl,
-      url,
-      size: file.size,
     });
-
-    return NextResponse.json({ success: true, url, filename });
   } catch (error) {
-    console.error("Upload failed:", error);
-    return NextResponse.json({ success: false, error: "Upload failed: " + String(error) }, { status: 500 });
-  }
-}
-
-// GET - fetch image from database
-export async function GET(request: NextRequest) {
-  try {
-    const { searchParams } = new URL(request.url);
-    const filename = searchParams.get("file");
-    if (!filename) return NextResponse.json({ error: "No file specified" }, { status: 400 });
-
-    const [file] = await db.select().from(uploadedFiles).where(eq(uploadedFiles.filename, filename));
-    if (!file) return NextResponse.json({ error: "File not found" }, { status: 404 });
-
-    // Return the base64 data URL
-    return NextResponse.json({ url: file.data, filename: file.filename, mimeType: file.mimeType });
-  } catch (error) {
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
-  }
-}
-
-// DELETE - delete image from database
-export async function DELETE(request: NextRequest) {
-  try {
-    const { searchParams } = new URL(request.url);
-    const filename = searchParams.get("filename");
-    if (!filename) return NextResponse.json({ error: "No filename specified" }, { status: 400 });
-
-    await db.delete(uploadedFiles).where(eq(uploadedFiles.filename, filename));
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    return NextResponse.json({ success: false, error: "Delete failed" }, { status: 500 });
+    console.error("Upload error:", error);
+    return NextResponse.json(
+      { error: "Failed to upload file" },
+      { status: 500 }
+    );
   }
 }
