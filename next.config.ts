@@ -1,9 +1,18 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  // Hostinger build: don't fail the deployment on TypeScript errors.
-  typescript: {
-    ignoreBuildErrors: true,
+  experimental: {
+    serverActions: {
+      allowedOrigins: [
+        'localhost:3000',
+        'siinofficiel.shop',
+        'www.siinofficiel.shop',
+      ],
+      bodySizeLimit: '100mb',
+    },
+  },
+  images: {
+    unoptimized: true,
   },
 };
 
